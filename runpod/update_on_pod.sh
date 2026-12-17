@@ -22,7 +22,7 @@ set -euo pipefail
 OLD_TAG=${OLD_TAG:?set OLD_TAG, the corpus tag the current index was built from}
 NEW_TAG=${NEW_TAG:?set NEW_TAG, the corpus tag to index}
 FULL=${FULL:-0}
-SNAPSHOT_URL=${SNAPSHOT_URL:-https://github.com/typiconman/pravenc-rag/releases/download/v1.1/pravenc-2026-08-07.snapshot.tar.gz}
+SNAPSHOT_URL=${SNAPSHOT_URL:-https://github.com/typiconman/pravenc-rag/releases/download/v1.2/pravenc-v2026.12.16.snapshot.tar.gz}
 CUDA_INDEX=${CUDA_INDEX:-https://download.pytorch.org/whl/cu124}   # cu121 for older drivers
 
 W=/workspace                      # network volume: plain files only

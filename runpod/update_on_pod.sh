@@ -30,6 +30,7 @@ L=${LOCAL:-/root/pravenc}         # local disk: git, venv, Qdrant, tar
 REPO=$L/pravenc-rag
 QDRANT_DIR=$L/qdrant
 export HF_HOME=$W/hf-cache        # keep the ~2 GB BGE-M3 weights across restarts
+export HF_HUB_ENABLE_HF_TRANSFER=0   # some pod templates set 1 without installing hf_transfer
 mkdir -p "$L" "$W" "$QDRANT_DIR" "$HF_HOME"
 
 step() { printf '\n=== %s\n' "$*"; }

@@ -6,11 +6,15 @@
 # corpus tags (ignoring downloaded_at-only changes), runs `pravenc-index update`,
 # then writes a new snapshot you can download.
 #
-# Everything lives under /workspace (the persistent volume), so the script can
-# be re-run after a disconnect or a pod restart; finished steps are skipped.
+# Work happens on the pod's local disk ($L), because the /workspace network
+# volume refuses chmod (git, venv and tar all fail there). /workspace is used
+# only for plain files: the model cache, the downloaded snapshot and the result.
+# Re-running after a disconnect skips finished steps; after a pod *stop* the
+# local disk is wiped, so the script starts over (the cached files survive).
 #
 # Usage (on the pod, ideally inside tmux):
-#   OLD_TAG=v2026.08.05 NEW_TAG=v2026.12.16 bash runpod/update_on_pod.sh
+#   OLD_TAG=v2026.08.05 NEW_TAG=v2026.12.16 bash update_on_pod.sh
+# (clone the repo to local disk first: cd /root && git clone <repo>)
 # Optional: FULL=1 skips the snapshot restore and runs `build --recreate` instead
 # (several times slower, but needs no snapshot).
 set -euo pipefail
@@ -21,11 +25,12 @@ FULL=${FULL:-0}
 SNAPSHOT_URL=${SNAPSHOT_URL:-https://github.com/typiconman/pravenc-rag/releases/download/v1.1/pravenc-2026-08-07.snapshot.tar.gz}
 CUDA_INDEX=${CUDA_INDEX:-https://download.pytorch.org/whl/cu124}   # cu121 for older drivers
 
-W=/workspace
-REPO=$W/pravenc-rag
-QDRANT_DIR=$W/qdrant
+W=/workspace                      # network volume: plain files only
+L=${LOCAL:-/root/pravenc}         # local disk: git, venv, Qdrant, tar
+REPO=$L/pravenc-rag
+QDRANT_DIR=$L/qdrant
 export HF_HOME=$W/hf-cache        # keep the ~2 GB BGE-M3 weights across restarts
-mkdir -p "$W" "$QDRANT_DIR" "$HF_HOME"
+mkdir -p "$L" "$W" "$QDRANT_DIR" "$HF_HOME"
 
 step() { printf '\n=== %s\n' "$*"; }
 
@@ -74,35 +79,35 @@ if [ "$FULL" = 1 ]; then
 else
   if [ "$(collection_points)" = 0 ]; then
     step "Restore snapshot"
-    [ -f $W/pravenc.snapshot ] || {
-      curl -L "$SNAPSHOT_URL" -o $W/snap.tar.gz
-      tar xzf $W/snap.tar.gz -C $W
-      # the archive holds one *.snapshot file; give it a fixed name
-      mv "$(ls -t $W/*.snapshot | head -1)" $W/pravenc.snapshot 2>/dev/null || true
-      rm -f $W/snap.tar.gz
-    }
+    [ -f $W/snap.tar.gz ] || curl -L "$SNAPSHOT_URL" -o $W/snap.tar.gz   # cached on the volume
+    rm -rf $L/snap && mkdir -p $L/snap
+    tar xzf $W/snap.tar.gz -C $L/snap --no-same-permissions
+    SNAP=$(find $L/snap -name '*.snapshot' | head -1)
     curl -sf -X POST "localhost:6333/collections/pravenc/snapshots/upload?priority=snapshot" \
-      -F "snapshot=@$W/pravenc.snapshot" > /dev/null
+      -F "snapshot=@$SNAP" > /dev/null
+    rm -rf $L/snap
   fi
   echo "points in collection: $(collection_points)"
 
   step "Change manifest $OLD_TAG -> $NEW_TAG"
   git -C $CORPUS diff --no-renames --numstat -I'^downloaded_at:' "$OLD_TAG" "$NEW_TAG" -- articles/ \
-    | awk -F'\t' '$1+$2>0 {print "M\t"$3}' > $W/manifest.txt
+    | awk -F'\t' '$1+$2>0 {print "M\t"$3}' > $L/manifest.txt
   # numstat shows deletions as well, so list those explicitly as D
   git -C $CORPUS diff --no-renames --name-only --diff-filter=D "$OLD_TAG" "$NEW_TAG" -- articles/ \
-    | sed 's/^/D\t/' >> $W/manifest.txt
-  wc -l $W/manifest.txt
+    | sed 's/^/D\t/' >> $L/manifest.txt
+  wc -l $L/manifest.txt
 
   step "Reindex"
-  pravenc-index update $W/manifest.txt
+  pravenc-index update $L/manifest.txt
 fi
 
 step "Snapshot the result"
 NAME=$(curl -s -X POST localhost:6333/collections/pravenc/snapshots | python -c "import sys,json; print(json.load(sys.stdin)['result']['name'])")
-OUT=$W/pravenc-$NEW_TAG.snapshot
+OUT=$L/pravenc-$NEW_TAG.snapshot
 curl -s -o "$OUT" "localhost:6333/collections/pravenc/snapshots/$NAME"
-tar czf "$OUT.tar.gz" -C $W "$(basename "$OUT")"
+tar czf "$OUT.tar.gz" -C $L "$(basename "$OUT")"
+cp "$OUT.tar.gz" $W/                                   # keep it on the volume
+OUT=$W/pravenc-$NEW_TAG.snapshot
 md5sum "$OUT.tar.gz"
 ls -lh "$OUT.tar.gz"
 echo "points: $(collection_points)"

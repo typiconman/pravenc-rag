@@ -2,7 +2,8 @@
 
 Pipeline per query:
   1. Encode the question with BGE-M3 (dense + sparse) — cross-lingual, so an
-     English question matches Russian passages.
+     English question matches Russian passages. Church Slavonic in the question
+     is respelled first, as it was for the index (slavonic.py).
   2. Qdrant hybrid search: dense and sparse prefetch fused server-side with RRF.
   3. Rerank the top candidates with BGE-reranker-v2-m3 (cross-encoder).
   4. Collapse chunks to their parent sections, hydrate the full section text
@@ -23,6 +24,7 @@ from qdrant_client import models
 
 from .config import Config
 from .hydrate import ParentHydrator
+from .slavonic import simplify_question
 
 
 @dataclass
@@ -138,7 +140,7 @@ class HybridRetriever(BaseRetriever):
         r = self.cfg.retrieval
 
         t0 = time.perf_counter()
-        dense, sparse = self.embedder.encode([question], batch_size=1)
+        dense, sparse = self.embedder.encode([simplify_question(question)], batch_size=1)
         lw = sparse[0]
         self.last_timing.embed = time.perf_counter() - t0
 
@@ -187,6 +189,8 @@ class HybridRetriever(BaseRetriever):
             return [(p, p.score) for p in points]
 
         candidates = points[: r.rerank_candidates]
+        # Candidates are stored with Church Slavonic respelled; match that.
+        question = simplify_question(question)
         pairs = [[question, p.payload.get("text", "")] for p in candidates]
         t0 = time.perf_counter()
         scores = self.reranker.compute_score(pairs, normalize=True)

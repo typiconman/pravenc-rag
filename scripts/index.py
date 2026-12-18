@@ -49,7 +49,7 @@ def _index_files(files, cfg, store, chunker, embedder, progress_every: int = 200
         payloads.clear()
 
     for n, f in enumerate(files, 1):
-        doc = parse_article(f, cfg.section_types)
+        doc = parse_article(f, cfg.section_types, simplify_slavonic=True)
         for ch in chunker.chunk_document(doc):
             ids.append(_point_id(ch.id))
             texts.append(ch.text)

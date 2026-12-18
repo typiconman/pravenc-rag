@@ -17,11 +17,15 @@
 # (clone the repo to local disk first: cd /root && git clone <repo>)
 # Optional: FULL=1 skips the snapshot restore and runs `build --recreate` instead
 # (several times slower, but needs no snapshot).
+# Optional: ALSO='class="cu"' re-embeds every article containing that text, even if
+# the file did not change. Needed when the indexing code changes, as it did for
+# Church Slavonic after v2026.12.16.
 set -euo pipefail
 
 OLD_TAG=${OLD_TAG:?set OLD_TAG, the corpus tag the current index was built from}
 NEW_TAG=${NEW_TAG:?set NEW_TAG, the corpus tag to index}
 FULL=${FULL:-0}
+ALSO=${ALSO:-}
 SNAPSHOT_URL=${SNAPSHOT_URL:-https://github.com/typiconman/pravenc-rag/releases/download/v1.2/pravenc-v2026.12.16.snapshot.tar.gz}
 CUDA_INDEX=${CUDA_INDEX:-https://download.pytorch.org/whl/cu124}   # cu121 for older drivers
 
@@ -96,6 +100,11 @@ else
   # numstat shows deletions as well, so list those explicitly as D
   git -C $CORPUS diff --no-renames --name-only --diff-filter=D "$OLD_TAG" "$NEW_TAG" -- articles/ \
     | sed 's/^/D\t/' >> $L/manifest.txt
+  if [ -n "$ALSO" ]; then
+    # duplicates of lines above are harmless
+    { grep -rlF --include='*.md' -- "$ALSO" $CORPUS/articles || true; } \
+      | sed "s|^$CORPUS/|M\t|" >> $L/manifest.txt
+  fi
   wc -l $L/manifest.txt
 
   step "Reindex"

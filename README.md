@@ -38,6 +38,8 @@ pravenc-rag/
 └── scripts/
     ├── models.py          # Document / Section / Chunk / Reference / Media
     ├── ingest.py          # one .md → Document (frontmatter, sections, refs, media)
+    ├── slavonic.py        # Church Slavonic → modern letters, for search only
+    ├── titlo.tsv          # its table of titlo abbreviations
     ├── chunk.py           # Document → child chunks + citation payload
     ├── embed.py           # BGE-M3 dense + sparse
     ├── store.py           # Qdrant hybrid collection + upsert + delete-by-doc
@@ -169,6 +171,24 @@ git add data/pravenc-md && git commit -m "reindex against corpus v2.4"
 shrunk or deleted sections leave nothing stale), then re-embeds and upserts the
 added/modified files. Committing the moved submodule pointer dates the reindex
 in your history.
+
+An article must also be re-embedded when the *indexing code* changes, and a
+manifest of changed files does not show that. Add such articles as `M` lines;
+on a pod, `ALSO='class="cu"'` makes `runpod/update_on_pod.sh` do this for every
+article containing the given text.
+
+## Church Slavonic
+
+The embedding model does not know many Church Slavonic letters and marks, and
+accents break words apart. For search only, `slavonic.py` therefore respells
+everything in `<span class="cu">` in modern letters and writes out titlo
+abbreviations: `Гдⷭ҇и, спасѝ ны̀` is indexed as `Господи, спаси ны`. Church
+Slavonic in a question is recognized word by word and respelled the same way.
+Articles, citations and the text the LLM reads keep the original spelling.
+
+The rules come from [Lingua::CU](https://github.com/typiconman/Perl-Lingua-CU).
+Abbreviations are listed in `titlo.tsv`; to add one, append a line to its second
+part, then re-embed the articles with Church Slavonic as described above.
 
 ## Moving the index to another machine
 

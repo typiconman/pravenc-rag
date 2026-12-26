@@ -20,6 +20,9 @@ Both apply ONLY to ``Chunk.text`` (the string that gets embedded).
 ``payload["text"]`` keeps the original wording, so anything shown to a user or
 scored by the reranker sees the encyclopedia as written.
 
+Church Slavonic has already been respelled in modern letters by ``parse_article``
+(see ``slavonic.py``), in ``Chunk.text`` and ``payload["text"]`` alike.
+
 Reference sections (Источники, Сочинения, Литература) are skipped for siglum
 expansion: they are bibliographies that spell names out rather than using the
 headword siglum, so expanding there would corrupt citations with false matches.

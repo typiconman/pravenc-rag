@@ -8,6 +8,7 @@ Implements the ingest spec:
     unresolved (``pravenc.ru/text/<slug>``, by title).
   * Two classes of image: captioned figures (kept as caption text) and
     ``/char/`` glyph images (replaced inline with a visible placeholder).
+  * Church Slavonic (``<span class="cu">``) optionally respelled for search.
   * Per-section author signatures stripped from the text when detected.
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ from urllib.parse import unquote, urlparse
 import frontmatter
 from markdown_it import MarkdownIt
 
+from . import slavonic
 from .models import Document, Media, Reference, Section
 
 _md = MarkdownIt("commonmark")
@@ -38,6 +40,18 @@ _WS = re.compile(r"[ \t\u00a0]+")
 _MULTINL = re.compile(r"\n{3,}")
 
 
+# Noncharacters that bracket Church Slavonic while a section is put together.
+_CU_OPEN, _CU_CLOSE = "\ufdd0", "\ufdd1"
+_CU_RUN = re.compile(f"{_CU_OPEN}([^{_CU_CLOSE}]*){_CU_CLOSE}")
+
+
+def _simplify_slavonic(text: str) -> str:
+    # One word can be split over neighboring spans, so join those first.
+    text = text.replace(_CU_CLOSE + _CU_OPEN, "")
+    text = _CU_RUN.sub(lambda m: slavonic.simplify(m[1]), text)
+    return text.replace(_CU_OPEN, "").replace(_CU_CLOSE, "")
+
+
 def _classify_link(href: str) -> tuple[str | None, str | None]:
     """Return ("resolved", article_id) | ("unresolved", slug) | (None, None)."""
     if href.endswith(".md"):
@@ -55,9 +69,14 @@ def _classify_link(href: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _walk_inline(children, parts, refs_resolved, refs_unresolved, media):
-    """Flatten one inline token stream into readable text, harvesting refs/media."""
+def _walk_inline(children, parts, refs_resolved, refs_unresolved, media, mark_cu=False):
+    """Flatten one inline token stream into readable text, harvesting refs/media.
+
+    With ``mark_cu``, the text of ``<span class="cu">`` is bracketed for
+    ``_simplify_slavonic``; otherwise all tags simply disappear.
+    """
     link = None  # (kind, val, [anchor parts]) while inside a link
+    spans: list[bool] = []  # open <span>s: is it Church Slavonic?
     for c in children:
         t = c.type
         if t == "link_open":
@@ -66,7 +85,7 @@ def _walk_inline(children, parts, refs_resolved, refs_unresolved, media):
         elif t == "link_close":
             if link is not None:
                 kind, val, ap = link
-                anchor = "".join(ap).strip()
+                anchor = "".join(ap).replace(_CU_OPEN, "").replace(_CU_CLOSE, "").strip()
                 parts.extend(ap)                 # keep the visible term in text
                 if kind == "resolved":
                     refs_resolved.append(val)
@@ -77,6 +96,14 @@ def _walk_inline(children, parts, refs_resolved, refs_unresolved, media):
             (link[2] if link else parts).append(c.content)
         elif t in ("softbreak", "hardbreak"):
             (link[2] if link else parts).append(" ")
+        elif t == "html_inline" and mark_cu:
+            tag = c.content
+            if tag.startswith("<span"):
+                spans.append('class="cu"' in tag)
+                if spans[-1]:
+                    (link[2] if link else parts).append(_CU_OPEN)
+            elif tag.startswith("</span") and spans and spans.pop():
+                (link[2] if link else parts).append(_CU_CLOSE)
         elif t == "code_inline":
             (link[2] if link else parts).append(c.content)
         elif t == "image":
@@ -113,7 +140,13 @@ def _extract_signature(text: str, known_authors: list[str]) -> tuple[str, str | 
     return text, None
 
 
-def parse_article(path: str | Path, section_types: dict[str, str] | None = None) -> Document:
+def parse_article(
+    path: str | Path,
+    section_types: dict[str, str] | None = None,
+    simplify_slavonic: bool = False,
+) -> Document:
+    """Parse one article. ``simplify_slavonic`` is for the text to be indexed only:
+    it respells Church Slavonic so that search can find it (see ``slavonic.py``)."""
     section_types = section_types or DEFAULT_SECTION_TYPES
     path = Path(path)
     post = frontmatter.load(str(path))
@@ -144,7 +177,10 @@ def parse_article(path: str | Path, section_types: dict[str, str] | None = None)
     in_heading = False
 
     def flush() -> None:
-        text = _normalize("".join(cur_parts))
+        text = "".join(cur_parts)
+        if simplify_slavonic:
+            text = _simplify_slavonic(text)
+        text = _normalize(text)
         if not text and cur_heading is None:
             return
         text, author = _extract_signature(text, doc.authors)
@@ -176,6 +212,7 @@ def parse_article(path: str | Path, section_types: dict[str, str] | None = None)
                     doc.refs_resolved,
                     doc.refs_unresolved,
                     doc.media,
+                    mark_cu=simplify_slavonic,
                 )
                 cur_parts.append("\n")
     flush()

@@ -5,14 +5,20 @@
     pravenc-index build --limit 50          # smoke-test on the first 50 files
 
     pravenc-index update updates/v2.4.txt   # apply a change manifest incrementally
+
+    pravenc-index books                     # bring the books collection up to date
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 import uuid
 from pathlib import Path
 
 import typer
 
+from .books import BookChunker, find_books, parse_book
 from .chunk import Chunker
 from .config import Config
 from .embed import Embedder
@@ -154,6 +160,59 @@ def update(
     typer.echo(
         f"update: {len(to_delete)} docs cleared, {len(files)} re-indexed ({n_chunks} chunks)."
     )
+
+
+@app.command()
+def books(
+    config: str = "config.yaml",
+    count: bool = typer.Option(False, help="Only print the number of passages to embed."),
+) -> None:
+    """Bring the books collection in line with the books on disk.
+
+    Every passage is stored with a hash of its content, so only new and changed ones
+    are embedded, whatever the reason for the change (the book, the Church Slavonic
+    rules, the chunking). No manifest is needed, and an interrupted run continues
+    where it stopped.
+    """
+    cfg = Config.load(config)
+    files = find_books(cfg.books_dir)
+    if not files:       # rather than emptying the collection
+        typer.echo("0" if count else f"No books found in {cfg.books_dir}; nothing to do.")
+        return
+    store = Store(cfg.qdrant_url, cfg.books_collection, cfg.dense_dim, cfg.qdrant_timeout)
+    chunker = BookChunker(cfg.embed_model, cfg.max_tokens, cfg.overlap_tokens)
+    wanted: dict[str, tuple[str, dict]] = {}
+    for f in files:
+        doc = parse_book(f, cfg.books_dir, cfg.section_types, simplify_slavonic=True)
+        for ch in chunker.chunk_document(doc):
+            payload = dict(ch.payload, chunk_id=ch.id)
+            content = json.dumps([cfg.embed_model, ch.text, payload], ensure_ascii=False, sort_keys=True)
+            payload["hash"] = hashlib.sha256(content.encode()).hexdigest()[:32]
+            wanted[_point_id(ch.id)] = (ch.text, payload)
+
+    present = store.hashes() if store.client.collection_exists(store.collection) else {}
+    todo = [i for i, (_, payload) in wanted.items() if present.get(i) != payload["hash"]]
+    if count:
+        typer.echo(len(todo))
+        return
+    typer.echo(f"{len(files)} books, {len(wanted)} passages: {len(todo)} to embed")
+    if todo:
+        embedder = Embedder(cfg.embed_model)
+        store.ensure_collection()
+        start = shown = time.monotonic()
+        for n in range(0, len(todo), cfg.batch_size):
+            ids = todo[n : n + cfg.batch_size]
+            dense, sparse = embedder.encode([wanted[i][0] for i in ids], batch_size=cfg.batch_size)
+            store.upsert(ids, dense, sparse, [wanted[i][1] for i in ids])
+            done, now = n + len(ids), time.monotonic()
+            if now - shown > 60:
+                left = (now - start) / done * (len(todo) - done) / 60
+                typer.echo(f"  {done}/{len(todo)} passages, about {left:.0f} min left")
+                shown = now
+    stale = [i for i in present if i not in wanted]
+    for n in range(0, len(stale), 1000):
+        store.delete_points(stale[n : n + 1000])
+    typer.echo(f"Done: {len(todo)} passages embedded, {len(stale)} old ones deleted.")
 
 
 if __name__ == "__main__":

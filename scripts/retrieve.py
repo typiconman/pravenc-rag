@@ -5,6 +5,7 @@ Pipeline per query:
      English question matches Russian passages. Church Slavonic in the question
      is respelled first, as it was for the index (slavonic.py).
   2. Qdrant hybrid search: dense and sparse prefetch fused server-side with RRF.
+     If the books are indexed too, both collections are searched as one.
   3. Rerank the top candidates with BGE-reranker-v2-m3 (cross-encoder).
   4. Collapse chunks to their parent sections, hydrate the full section text
      from the corpus, and emit LlamaIndex nodes carrying citation metadata.
@@ -107,7 +108,9 @@ class HybridRetriever(BaseRetriever):
         self.cfg = cfg
         self.embedder = embedder
         self.client = client
-        self.hydrator = hydrator or ParentHydrator(cfg.corpus_dir, cfg.section_types)
+        self.hydrator = hydrator or ParentHydrator(
+            cfg.corpus_dir, cfg.section_types, cfg.books_dir
+        )
         self._reranker = reranker
         self.last_timing = Timing()
         self.debug = debug
@@ -136,6 +139,40 @@ class HybridRetriever(BaseRetriever):
             ]
         )
 
+    def books_available(self) -> bool:
+        return bool(
+            self.cfg.retrieval.search_books
+            and self.cfg.books_dir
+            and self.client.collection_exists(self.cfg.books_collection)
+        )
+
+    def _search_all(self, collections: list[str], dense_query, sparse_query) -> list:
+        """Hybrid search over several collections as if they were one.
+
+        Fusing each collection's own ranking would give the books half of the
+        places whatever the question. Similarity scores are comparable, since the
+        embedding model is the same, so merge by those first and then fuse the two
+        rankings like Qdrant does (RRF, k=2).
+        """
+        limit = self.cfg.retrieval.hybrid_limit
+        found: dict = {}
+        fused: dict = {}
+        for using, query in (("dense", dense_query), ("sparse", sparse_query)):
+            hits = [
+                p
+                for name in collections
+                for p in self.client.query_points(
+                    name, query=query, using=using, limit=limit,
+                    query_filter=self._filter(), with_payload=True,
+                ).points
+            ]
+            hits.sort(key=lambda p: p.score, reverse=True)
+            for rank, p in enumerate(hits[:limit]):
+                found[p.id] = p
+                fused[p.id] = fused.get(p.id, 0.0) + 1 / (rank + 2)
+        best = sorted(fused, key=fused.get, reverse=True)[:limit]
+        return [found[i].model_copy(update={"score": fused[i]}) for i in best]
+
     def _search(self, question: str):
         r = self.cfg.retrieval
 
@@ -145,28 +182,29 @@ class HybridRetriever(BaseRetriever):
         self.last_timing.embed = time.perf_counter() - t0
 
         t0 = time.perf_counter()
-        res = self.client.query_points(
-            self.cfg.collection,
-            prefetch=[
-                models.Prefetch(
-                    query=dense[0].tolist(), using="dense", limit=r.hybrid_limit,
-                    filter=self._filter(),
-                ),
-                models.Prefetch(
-                    query=models.SparseVector(
-                        indices=[int(k) for k in lw.keys()],
-                        values=[float(v) for v in lw.values()],
-                    ),
-                    using="sparse", limit=r.hybrid_limit,
-                    filter=self._filter(),
-                ),
-            ],
-            query=models.FusionQuery(fusion=models.Fusion.RRF),
-            limit=r.hybrid_limit,
-            with_payload=True,
+        collections = [self.cfg.collection]
+        if self.books_available():
+            collections.append(self.cfg.books_collection)
+        dense_query = dense[0].tolist()
+        sparse_query = models.SparseVector(
+            indices=[int(k) for k in lw.keys()], values=[float(v) for v in lw.values()]
         )
+        if len(collections) == 1:
+            points = self.client.query_points(
+                self.cfg.collection,
+                prefetch=[
+                    models.Prefetch(query=dense_query, using="dense", limit=r.hybrid_limit,
+                                    filter=self._filter()),
+                    models.Prefetch(query=sparse_query, using="sparse", limit=r.hybrid_limit,
+                                    filter=self._filter()),
+                ],
+                query=models.FusionQuery(fusion=models.Fusion.RRF),
+                limit=r.hybrid_limit,
+                with_payload=True,
+            ).points
+        else:
+            points = self._search_all(collections, dense_query, sparse_query)
         self.last_timing.search = time.perf_counter() - t0
-        points = res.points
 
         if self.debug:
             # Not yet reranked, so "selected" would misrepresent the final

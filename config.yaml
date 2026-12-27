@@ -1,6 +1,13 @@
 # Corpus location: clone github.com/slavonic/pravenc-md into ./data/pravenc-md
 corpus_dir: ./data/pravenc-md/articles
 
+# Books from azbyka.ru, optional: used if the folder is there and `pravenc-index books`
+# has been run. They have their own collection, which must not be published: the
+# books' repository is private, and an index holds their text.
+books:
+  dir: ./data/azbuka-md/books
+  collection: azbuka
+
 # Qdrant (see docker-compose.yml)
 qdrant_url: http://localhost:6333
 collection: pravenc
@@ -66,6 +73,7 @@ retrieval:
   use_reranker: true
   reranker_model: BAAI/bge-reranker-v2-m3
   exclude_section_types: [sources, literature]
+  search_books: true        # also search the books, if they are indexed
 
 llm:
   provider: openrouter          # openrouter (any OpenAI-compatible host) | ollama

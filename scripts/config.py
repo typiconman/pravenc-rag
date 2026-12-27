@@ -54,6 +54,7 @@ class RetrievalConfig:
     use_reranker: bool = True
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     exclude_section_types: list[str] = field(default_factory=lambda: ["sources", "literature"])
+    search_books: bool = True       # also search the books, if they are indexed
 
 
 @dataclass
@@ -84,6 +85,8 @@ class Config:
     overlap_tokens: int
     qdrant_timeout: float = 30.0    # httpx default (5s) is too short for on-disk-payload hybrid queries
     section_types: dict[str, str] = field(default_factory=dict)
+    books_dir: Path | None = None   # optional second corpus (books.py)
+    books_collection: str = "azbuka"
     retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
 
@@ -93,6 +96,7 @@ class Config:
         chunking = data.get("chunking", {})
         r = data.get("retrieval", {})
         l = data.get("llm", {})
+        b = data.get("books") or {}
         return cls(
             corpus_dir=Path(data["corpus_dir"]).expanduser(),
             qdrant_url=data.get("qdrant_url", "http://localhost:6333"),
@@ -104,6 +108,8 @@ class Config:
             overlap_tokens=int(chunking.get("overlap_tokens", 64)),
             qdrant_timeout=float(data.get("qdrant_timeout", 30.0)),
             section_types=data.get("section_types") or {},
+            books_dir=Path(b["dir"]).expanduser() if b.get("dir") else None,
+            books_collection=b.get("collection", "azbuka"),
             retrieval=RetrievalConfig(
                 hybrid_limit=int(r.get("hybrid_limit", 40)),
                 rerank_candidates=int(r.get("rerank_candidates", 20)),
@@ -113,6 +119,7 @@ class Config:
                 exclude_section_types=list(
                     r.get("exclude_section_types", ["sources", "literature"])
                 ),
+                search_books=bool(r.get("search_books", True)),
             ),
             llm=LLMConfig(
                 provider=l.get("provider", "openrouter"),

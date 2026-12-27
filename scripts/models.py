@@ -1,4 +1,4 @@
-"""Parsed representations of a pravenc-md article.
+"""Parsed representations of a pravenc-md article or an azbuka-md book.
 
 The ingest stage turns each Markdown file into one ``Document`` (metadata +
 ordered ``Section`` list + reference/media sidecars). The chunk stage turns a
@@ -51,6 +51,7 @@ class Document:
     page_numbers: str | None
     source_url: str
     downloaded_at: str | None
+    source: str | None = None    # full bibliographic description (books only)
     sections: list[Section] = field(default_factory=list)
     refs_resolved: list[str] = field(default_factory=list)   # target article ids
     refs_unresolved: list[Reference] = field(default_factory=list)

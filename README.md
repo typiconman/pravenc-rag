@@ -152,30 +152,47 @@ pravenc-index build --recreate
 
 ## Updating the index
 
-Because you maintain the corpus, the diff is computed **upstream**, at release
-time, so this side never needs corpus history.
+A new version of the corpus starts with a `v…` tag in pravenc-md. After that:
 
-1. In the pravenc-md repo, install `corpus-release/emit-manifest.sh` (or the
-   `github-workflow.yml` as `.github/workflows/emit-manifest.yml`). On each
-   tagged version it writes `updates/<tag>.txt` = `git diff --name-status`
-   over `articles/` since the previous tag.
-2. Bump the submodule and apply the manifest:
+1. **Pull request, automatic.** Once a day the `corpus-update` workflow looks for
+   a new tag and opens a draft pull request "Corpus v…". It moves the submodule
+   and adds `updates/<tag>.txt`, the list of changed articles. To avoid the wait,
+   press *Run workflow* on the Actions page.
+2. **Large updates only: index on a GPU pod.** The script finds the versions and
+   the last released snapshot by itself:
 
-```bash
-git submodule update --remote --depth 1 data/pravenc-md
-pravenc-index update data/pravenc-md/updates/v2.4.txt   # or a downloaded manifest
-git add data/pravenc-md && git commit -m "reindex against corpus v2.4"
-```
+   ```bash
+   cd /root && git clone https://github.com/typiconman/pravenc-rag
+   GH_TOKEN=... bash pravenc-rag/runpod/update_on_pod.sh
+   ```
 
-`update` deletes every point of each changed/removed/renamed article first (so
-shrunk or deleted sections leave nothing stale), then re-embeds and upserts the
-added/modified files. Committing the moved submodule pointer dates the reindex
-in your history.
+   With `GH_TOKEN` (a fine-grained GitHub token for this repository, with
+   *Contents: read and write*) it publishes the new snapshot as a release. Without
+   it, attach the file it makes to a new release yourself, keeping the file name.
+3. **Merge the pull request.**
+4. **On the server,** run `bash deploy/update_server.sh` and restart the app. If
+   there is a released snapshot for the new articles, the script loads it.
+   Otherwise it indexes the changed articles there, on the CPU. Over 300 articles
+   (`MAX_ARTICLES`), it stops without changing the index; use a pod then.
 
-An article must also be re-embedded when the *indexing code* changes, and a
-manifest of changed files does not show that. Add such articles as `M` lines;
-on a pod, `ALSO='class="cu"'` makes `runpod/update_on_pod.sh` do this for every
-article containing the given text.
+Update the server only with this script, not with `git submodule update`: sections
+are looked up in the articles by number, so articles and index must match. The
+script records what the index was built from in `.index-state`; without that file
+it starts from the last released snapshot. Small updates need no release: the next
+pod run starts from the last released snapshot and includes them.
+
+The workflow needs *Settings → Actions → General → Allow GitHub Actions to create
+and approve pull requests*. GitHub turns off daily workflows after 60 days
+without activity in the repository; turn it back on from the Actions page.
+
+To apply a list on a machine that already has the index and the new articles, run
+`pravenc-index update updates/<tag>.txt`. It deletes every point of each changed
+or removed article first (so shrunk or deleted sections leave nothing stale),
+then embeds the added and changed files.
+
+Articles must also be re-embedded when the *indexing code* changes. Both
+scripts do this by themselves for the Church Slavonic rules; on a pod, `ALSO='some text'` adds
+every article containing that text, and `FULL=1` rebuilds everything.
 
 ## Church Slavonic
 
@@ -188,7 +205,7 @@ Articles, citations and the text the LLM reads keep the original spelling.
 
 The rules come from [Lingua::CU](https://github.com/typiconman/Perl-Lingua-CU).
 Abbreviations are listed in `titlo.tsv`; to add one, append a line to its second
-part, then re-embed the articles with Church Slavonic as described above.
+part; the next update on a pod re-embeds the articles with Church Slavonic.
 
 ## Moving the index to another machine
 

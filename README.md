@@ -195,6 +195,45 @@ Articles must also be re-embedded when the *indexing code* changes. Both
 scripts do this by themselves for the Church Slavonic rules; on a pod, `ALSO='some text'` adds
 every article containing that text, and `FULL=1` rebuilds everything.
 
+## Books
+
+Besides the encyclopedia, books from azbyka.ru can be searched. They come from
+[azbuka-md](https://github.com/typiconman/azbuka-md), a private repository, and
+are optional: without access to it, everything else works as before, and
+`git submodule update --init` skips it.
+
+The books have their own collection, `azbuka`. **Don't publish a snapshot of it:**
+an index contains the text of the books. The scripts release only the
+encyclopedia's collection.
+
+**Set up, once, on the server.** The machine needs read access to azbuka-md, for
+example a read-only deploy key (azbuka-md → Settings → Deploy keys). Then:
+
+```bash
+git pull
+git submodule update --init --checkout --depth 1 data/azbuka-md
+bash deploy/update_server.sh
+```
+
+From then on, `deploy/update_server.sh` keeps the books up to date as well. It
+embeds only new and changed passages, and continues where it stopped if it is
+interrupted. (Text added early in a book moves the later parts, so those passages
+are embedded again too.) The first run takes long on a CPU.
+
+**Add new books** after pushing them to azbuka-md, on your own computer:
+
+```bash
+git submodule update --init --remote --checkout data/azbuka-md
+git add data/azbuka-md && git commit -m "Update books" && git push
+```
+
+Then run `deploy/update_server.sh` on the server.
+
+Chapters are cut into parts of a few pages, which play the role of an article's
+sections (see `books.py`). The app has a checkbox to leave the books out; the
+default is `retrieval.search_books` in `config.yaml`. `pravenc-ask check` shows
+whether the books are indexed.
+
 ## Church Slavonic
 
 The embedding model does not know many Church Slavonic letters and marks, and

@@ -285,6 +285,18 @@ def check(config: str = "config.yaml") -> None:
         f"({len(list(corpus.glob('*.md'))) if corpus.exists() else 0} articles)"
     )
 
+    from .books import find_books
+
+    books = find_books(cfg.books_dir)
+    if not books:
+        typer.echo("Books: none (optional)")
+        return
+    try:
+        n = client.count(cfg.books_collection, exact=True).count
+        typer.echo(f"Books OK — {len(books)} books, collection '{cfg.books_collection}': {n} points")
+    except Exception:  # noqa: BLE001
+        typer.echo(f"Books: {len(books)} on disk, but not indexed — run `pravenc-index books`")
+
 
 if __name__ == "__main__":
     app()

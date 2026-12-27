@@ -1,3 +1,7 @@
 [submodule "data/pravenc-md"]
 	path = data/pravenc-md
 	url = https://github.com/slavonic/pravenc-md
+[submodule "data/azbuka-md"]
+	path = data/azbuka-md
+	url = git@github.com:typiconman/azbuka-md.git
+	update = none

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import gradio as gr
 
+from .books import find_books
 from .config import Config
 from .generate import Assistant
 
@@ -52,7 +53,7 @@ def _format_sources(ans) -> str:
         head = f" — *{s.heading}*" if s.heading else ""
         score = f"  `{s.score:.3f}`" if s.score is not None else ""
         md_link = (
-            f" · [↓ md]({PRAVENC_MD_RAW_BASE}/{s.doc_id}.md)" if s.doc_id else ""
+            f" · [↓ md]({PRAVENC_MD_RAW_BASE}/{s.doc_id}.md)" if s.doc_id.isdigit() else ""   # articles only
         )
         lines.append(
             f"**[{s.n}]** [{s.title}]({s.url}){md_link}{head}"
@@ -148,7 +149,7 @@ def build_ui(config_path: str = "config.yaml") -> gr.Blocks:
         return path
 
     def answer(question: str, language: str, model: str, top_n: int,
-               use_reranker: bool, include_refs: bool):
+               use_reranker: bool, include_refs: bool, search_books: bool):
         """Generator so we can show a pending state, then the result.
 
         Yielding twice (rather than relying on Gradio's implicit per-output
@@ -172,6 +173,7 @@ def build_ui(config_path: str = "config.yaml") -> gr.Blocks:
             # live knobs — applied per query without rebuilding the engine
             a.cfg.retrieval.top_n = int(top_n)
             a.cfg.retrieval.use_reranker = bool(use_reranker)
+            a.cfg.retrieval.search_books = bool(search_books)
             a.cfg.retrieval.exclude_section_types = (
                 [] if include_refs else ["sources", "literature"]
             )
@@ -203,6 +205,7 @@ def build_ui(config_path: str = "config.yaml") -> gr.Blocks:
             "## Православная энциклопедия — research assistant\n"
             "Ask in Russian or English. Answers are grounded in the encyclopedia "
             "corpus and cite the articles they draw on."
+            + (" Books from azbyka.ru are searched as well." if find_books(cfg.books_dir) else "")
         )
         with gr.Row():
             with gr.Column(scale=3):
@@ -234,6 +237,11 @@ def build_ui(config_path: str = "config.yaml") -> gr.Blocks:
                 include_refs = gr.Checkbox(
                     value=False, label="Include bibliography sections",
                 )
+                has_books = bool(find_books(cfg.books_dir))
+                search_books = gr.Checkbox(
+                    value=has_books and cfg.retrieval.search_books,
+                    label="Search the books as well", visible=has_books,
+                )
 
         status = gr.Markdown()
         with gr.Row():
@@ -245,7 +253,7 @@ def build_ui(config_path: str = "config.yaml") -> gr.Blocks:
 
         download = gr.DownloadButton("⬇ Download answer (.md)", visible=False)
 
-        inputs = [question, language, model, top_n, use_reranker, include_refs]
+        inputs = [question, language, model, top_n, use_reranker, include_refs, search_books]
         outputs = [out, srcs, status, submit, download]
         # show_progress="hidden": we render our own pending state and
         # drive the button's disabled/enabled state explicitly above, so

@@ -61,8 +61,10 @@ def _qa_template(lang: str) -> PromptTemplate:
     name = LANG_NAMES[lang]
     return PromptTemplate(
         "You are a research assistant for the Russian Orthodox Encyclopedia "
-        "(Православная энциклопедия). Below are numbered sources, each starting "
-        "with 'Source N:'. The sources are in Russian.\n"
+        "(Православная энциклопедия) and a library of scholarly books. Below are "
+        "numbered sources, each starting with 'Source N:'. They are in Russian. "
+        "Sources with an author in their title are from books, some of them written "
+        "in the 19th century.\n"
         "---------------------\n"
         "{context_str}\n"
         "---------------------\n"

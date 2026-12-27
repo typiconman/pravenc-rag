@@ -59,6 +59,21 @@ class Store:
             ),
         )
 
+    def hashes(self) -> dict[str, str]:
+        """{point id: content hash} of the whole collection (books only; see index.py)."""
+        found: dict[str, str] = {}
+        offset = None
+        while True:
+            points, offset = self.client.scroll(
+                self.collection, limit=1000, offset=offset, with_payload=["hash"]
+            )
+            found.update((str(p.id), (p.payload or {}).get("hash", "")) for p in points)
+            if offset is None:
+                return found
+
+    def delete_points(self, ids: list[str]) -> None:
+        self.client.delete(self.collection, points_selector=models.PointIdsList(points=ids))
+
     def upsert(self, ids, dense, sparse, payloads) -> None:
         points = []
         for i, pid in enumerate(ids):

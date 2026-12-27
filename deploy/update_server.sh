@@ -30,7 +30,7 @@ plan() {
 main() {
   cd "$(dirname "$0")/.."
   source runpod/common.sh
-  local snapshot tag release url snapshot_corpus target corpus='' code='' load='' count free index
+  local snapshot tag release urls snapshot_corpus target corpus='' code='' load='' count free index
   if [ -d .venv/bin ]; then PATH=$PWD/.venv/bin:$PATH; fi
 
   step "Code"
@@ -42,7 +42,7 @@ main() {
 
   step "What to do"
   snapshot=$(find_snapshot)
-  read -r tag release url <<<"$snapshot"
+  read -r tag release urls <<<"$snapshot"
   snapshot_corpus=$(git ls-remote "$CORPUS_URL" "refs/tags/$tag" "refs/tags/$tag^{}" | tail -1 | cut -f1)
   if [ -f $STATE ]; then read -r corpus code < $STATE; fi
   manifest=$(mktemp)
@@ -78,8 +78,8 @@ main() {
     step "Load the snapshot"
     mkdir -p snapshots
     rm -f $STATE
-    restore_snapshot "$url" snapshots snapshots
-    rm -f "snapshots/$release-${url##*/}"
+    restore_snapshot "$tag" "$release" "$urls" snapshots snapshots
+    rm -f "snapshots/$(snapshot_file "$release" "$tag")"
     echo "$corpus $code" > $STATE
   fi
   git submodule update --init --depth 1 $CORPUS

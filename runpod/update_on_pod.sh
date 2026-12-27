@@ -13,20 +13,24 @@
 # local disk is wiped, so the script starts over (the cached files survive).
 #
 # Usage (on the pod, ideally inside tmux):
-#   OLD_TAG=v2026.08.05 NEW_TAG=v2026.12.16 bash update_on_pod.sh
-# (clone the repo to local disk first: cd /root && git clone <repo>)
-# Optional: FULL=1 skips the snapshot restore and runs `build --recreate` instead
-# (several times slower, but needs no snapshot).
-# Optional: ALSO='class="cu"' re-embeds every article containing that text, even if
-# the file did not change. Needed when the indexing code changes, as it did for
-# Church Slavonic after v2026.12.16.
+#   cd /root && git clone https://github.com/typiconman/pravenc-rag
+#   bash pravenc-rag/runpod/update_on_pod.sh
+# It starts from the newest released snapshot and updates it to the newest
+# pravenc-md tag. Church Slavonic articles are all re-embedded if the rules for
+# them (slavonic.py, titlo.tsv) changed since that release.
+#
+# Optional settings, given as NAME=value before `bash`:
+#   GH_TOKEN  publish the result as a release. A fine-grained GitHub token for
+#             pravenc-rag with "Contents: read and write".
+#   NEW_TAG   index this corpus tag instead of the newest one.
+#   OLD_TAG   start from the released snapshot of this corpus tag.
+#   ALSO      re-embed every article containing this text, even if unchanged.
+#   FULL=1    rebuild from nothing instead of starting from a snapshot (several
+#             times slower). For changes in chunk.py, embed.py or ingest.py.
 set -euo pipefail
 
-OLD_TAG=${OLD_TAG:?set OLD_TAG, the corpus tag the current index was built from}
-NEW_TAG=${NEW_TAG:?set NEW_TAG, the corpus tag to index}
 FULL=${FULL:-0}
 ALSO=${ALSO:-}
-SNAPSHOT_URL=${SNAPSHOT_URL:-https://github.com/typiconman/pravenc-rag/releases/download/v1.2/pravenc-v2026.12.16.snapshot.tar.gz}
 CUDA_INDEX=${CUDA_INDEX:-https://download.pytorch.org/whl/cu124}   # cu121 for older drivers
 
 W=/workspace                      # network volume: plain files only
@@ -37,7 +41,7 @@ export HF_HOME=$W/hf-cache        # keep the ~2 GB BGE-M3 weights across restart
 export HF_HUB_ENABLE_HF_TRANSFER=0   # some pod templates set 1 without installing hf_transfer
 mkdir -p "$L" "$W" "$QDRANT_DIR" "$HF_HOME"
 
-step() { printf '\n=== %s\n' "$*"; }
+step() { printf '\n=== %s\n' "$*"; }   # needed before common.sh is there
 
 step "GPU check"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
@@ -45,11 +49,35 @@ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 step "Repository and corpus"
 [ -d "$REPO/.git" ] || git clone https://github.com/typiconman/pravenc-rag "$REPO"
 cd "$REPO"
+source runpod/common.sh
+if [ -z "${NEW_TAG:-}" ]; then
+  latest=$(latest_corpus_tag)
+  NEW_TAG=${latest#* }
+fi
+if [ "$FULL" != 1 ]; then
+  snapshot=$(find_snapshot ${OLD_TAG:+"$OLD_TAG"})
+  read -r OLD_TAG RELEASE SNAPSHOT_URL <<<"$snapshot"
+  if [ -z "$ALSO" ] && ! git diff --quiet "$RELEASE" HEAD -- scripts/slavonic.py scripts/titlo.tsv; then
+    echo "The Church Slavonic rules changed since $RELEASE: re-embedding all articles with Church Slavonic."
+    ALSO='class="cu"'
+  fi
+  if ! git diff --quiet "$RELEASE" HEAD -- scripts/chunk.py scripts/embed.py scripts/ingest.py; then
+    echo "Note: chunk.py, embed.py or ingest.py changed since $RELEASE. If that affects all articles, run again with FULL=1."
+  fi
+  echo "Updating the index from $OLD_TAG (release $RELEASE) to $NEW_TAG"
+  if [ "$OLD_TAG" = "$NEW_TAG" ] && [ -z "$ALSO" ]; then
+    echo "The released index is already at $NEW_TAG. Nothing to do."
+    exit
+  fi
+else
+  OLD_TAG=$NEW_TAG
+fi
 git submodule update --init --depth 1 data/pravenc-md
 CORPUS=data/pravenc-md
 git -C $CORPUS config core.sparseCheckout true
 git -C $CORPUS sparse-checkout set articles
-git -C $CORPUS fetch --depth 1 origin tag "$OLD_TAG" tag "$NEW_TAG"
+git -C $CORPUS fetch --depth 1 origin \
+  "+refs/tags/$OLD_TAG:refs/tags/$OLD_TAG" "+refs/tags/$NEW_TAG:refs/tags/$NEW_TAG"
 git -C $CORPUS checkout -q "$NEW_TAG"
 echo "corpus at $(git -C $CORPUS describe --tags)"
 
@@ -84,22 +112,12 @@ if [ "$FULL" = 1 ]; then
 else
   if [ "$(collection_points)" = 0 ]; then
     step "Restore snapshot"
-    [ -f $W/snap.tar.gz ] || curl -L "$SNAPSHOT_URL" -o $W/snap.tar.gz   # cached on the volume
-    rm -rf $L/snap && mkdir -p $L/snap
-    tar xzf $W/snap.tar.gz -C $L/snap --no-same-permissions
-    SNAP=$(find $L/snap -name '*.snapshot' | head -1)
-    curl -sf -X POST "localhost:6333/collections/pravenc/snapshots/upload?priority=snapshot" \
-      -F "snapshot=@$SNAP" > /dev/null
-    rm -rf $L/snap
+    restore_snapshot "$SNAPSHOT_URL" $W $L   # the download is kept on the volume
   fi
   echo "points in collection: $(collection_points)"
 
   step "Change manifest $OLD_TAG -> $NEW_TAG"
-  git -C $CORPUS diff --no-renames --numstat -I'^downloaded_at:' "$OLD_TAG" "$NEW_TAG" -- articles/ \
-    | awk -F'\t' '$1+$2>0 {print "M\t"$3}' > $L/manifest.txt
-  # numstat shows deletions as well, so list those explicitly as D
-  git -C $CORPUS diff --no-renames --name-only --diff-filter=D "$OLD_TAG" "$NEW_TAG" -- articles/ \
-    | sed 's/^/D\t/' >> $L/manifest.txt
+  bash runpod/make_manifest.sh $CORPUS "$OLD_TAG" "$NEW_TAG" > $L/manifest.txt
   if [ -n "$ALSO" ]; then
     # duplicates of lines above are harmless
     { grep -rlF --include='*.md' -- "$ALSO" $CORPUS/articles || true; } \
@@ -121,4 +139,11 @@ OUT=$W/pravenc-$NEW_TAG.snapshot
 md5sum "$OUT.tar.gz"
 ls -lh "$OUT.tar.gz"
 echo "points: $(collection_points)"
-echo "Download it (e.g. 'runpodctl send $OUT.tar.gz' or scp), then stop the pod."
+if [ -n "${GH_TOKEN:-}" ]; then
+  step "Publish the release"
+  bash runpod/publish_release.sh "$NEW_TAG" "$OUT.tar.gz"
+  echo "Stop the pod, then merge the pull request \"Corpus $NEW_TAG\"."
+else
+  echo "Download it (e.g. 'runpodctl send $OUT.tar.gz' or scp), then stop the pod."
+  echo "Attach it to a new release under the same file name, then merge the pull request \"Corpus $NEW_TAG\"."
+fi

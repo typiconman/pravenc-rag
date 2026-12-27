@@ -133,20 +133,23 @@ def update(
     store = Store(cfg.qdrant_url, cfg.collection, cfg.dense_dim, cfg.qdrant_timeout)
     store.ensure_collection(recreate=False)
 
-    for stem in to_delete:
-        store.delete_doc(stem)
-
     files = [Path(cfg.corpus_dir) / f"{s}.md" for s in to_index]
     missing = [f for f in files if not f.exists()]
     files = [f for f in files if f.exists()]
     if missing:
         typer.echo(f"  warning: {len(missing)} manifest files not found on disk (skipped)")
 
-    n_chunks = 0
+    # Load the model before deleting anything: if that fails, the index is untouched.
     if files:
         chunker = Chunker(cfg.embed_model, cfg.max_tokens, cfg.overlap_tokens)
         embedder = Embedder(cfg.embed_model)
-        n_chunks = _index_files(files, cfg, store, chunker, embedder, progress_every=0)
+
+    for stem in to_delete:
+        store.delete_doc(stem)
+
+    n_chunks = 0
+    if files:
+        n_chunks = _index_files(files, cfg, store, chunker, embedder, progress_every=10)
 
     typer.echo(
         f"update: {len(to_delete)} docs cleared, {len(files)} re-indexed ({n_chunks} chunks)."

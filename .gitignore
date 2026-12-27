@@ -222,3 +222,9 @@ qdrant_storage/
 
 # Huggingface cache (holds the embedding model weights)
 hf-cache/
+
+# Downloaded index snapshots
+snapshots/
+
+# What the local index was built from (deploy/update_server.sh)
+.index-state

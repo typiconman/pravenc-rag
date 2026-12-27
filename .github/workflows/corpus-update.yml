@@ -1,0 +1,44 @@
+name: corpus-update
+
+# Looks for a new pravenc-md version once a day. If there is one, opens (or
+# refreshes) a draft pull request that moves the submodule and adds the list of
+# changed articles. The pull request says how to index them.
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: corpus-update
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5      # without the submodule
+        with:
+          ref: main
+
+      - name: Prepare the update
+        id: prepare
+        run: bash runpod/prepare_update.sh
+
+      - name: Push and open the pull request
+        if: steps.prepare.outputs.tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git push --force origin HEAD:corpus-update
+          title="Corpus $TAG"
+          pr=$(gh pr list --head corpus-update --state open --json number -q '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --draft --base main --head corpus-update --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi

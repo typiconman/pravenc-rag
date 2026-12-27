@@ -56,7 +56,7 @@ if [ -z "${NEW_TAG:-}" ]; then
 fi
 if [ "$FULL" != 1 ]; then
   snapshot=$(find_snapshot ${OLD_TAG:+"$OLD_TAG"})
-  read -r OLD_TAG RELEASE SNAPSHOT_URL <<<"$snapshot"
+  read -r OLD_TAG RELEASE SNAPSHOT_URLS <<<"$snapshot"
   if [ -z "$ALSO" ] && ! git diff --quiet "$RELEASE" HEAD -- scripts/slavonic.py scripts/titlo.tsv; then
     echo "The Church Slavonic rules changed since $RELEASE: re-embedding all articles with Church Slavonic."
     ALSO='class="cu"'
@@ -112,7 +112,7 @@ if [ "$FULL" = 1 ]; then
 else
   if [ "$(collection_points)" = 0 ]; then
     step "Restore snapshot"
-    restore_snapshot "$SNAPSHOT_URL" $W $L   # the download is kept on the volume
+    restore_snapshot "$OLD_TAG" "$RELEASE" "$SNAPSHOT_URLS" $W $L   # the download is kept on the volume
   fi
   echo "points in collection: $(collection_points)"
 
@@ -134,16 +134,20 @@ NAME=$(curl -s -X POST localhost:6333/collections/pravenc/snapshots | python -c 
 OUT=$L/pravenc-$NEW_TAG.snapshot
 curl -s -o "$OUT" "localhost:6333/collections/pravenc/snapshots/$NAME"
 tar czf "$OUT.tar.gz" -C $L "$(basename "$OUT")"
-cp "$OUT.tar.gz" $W/                                   # keep it on the volume
-OUT=$W/pravenc-$NEW_TAG.snapshot
-md5sum "$OUT.tar.gz"
-ls -lh "$OUT.tar.gz"
+split_snapshot "$OUT.tar.gz" > $L/files.txt            # in parts if too big for GitHub
+FILES=()
+while read -r f; do
+  cp "$f" $W/                                          # keep it on the volume
+  FILES+=("$W/$(basename "$f")")
+done < $L/files.txt
+md5sum "${FILES[@]}"
+ls -lh "${FILES[@]}"
 echo "points: $(collection_points)"
 if [ -n "${GH_TOKEN:-}" ]; then
   step "Publish the release"
-  bash runpod/publish_release.sh "$NEW_TAG" "$OUT.tar.gz"
+  bash runpod/publish_release.sh "$NEW_TAG" "${FILES[@]}"
   echo "Stop the pod, then merge the pull request \"Corpus $NEW_TAG\"."
 else
-  echo "Download it (e.g. 'runpodctl send $OUT.tar.gz' or scp), then stop the pod."
-  echo "Attach it to a new release under the same file name, then merge the pull request \"Corpus $NEW_TAG\"."
+  echo "Download the ${#FILES[@]} file(s) above (with 'runpodctl send' or scp), then stop the pod."
+  echo "Attach all of them to one new release under the same names, then merge the pull request \"Corpus $NEW_TAG\"."
 fi

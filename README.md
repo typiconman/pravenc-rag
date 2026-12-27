@@ -168,7 +168,8 @@ A new version of the corpus starts with a `v…` tag in pravenc-md. After that:
 
    With `GH_TOKEN` (a fine-grained GitHub token for this repository, with
    *Contents: read and write*) it publishes the new snapshot as a release. Without
-   it, attach the file it makes to a new release yourself, keeping the file name.
+   it, attach the file (or all the parts) it makes to a new release yourself,
+   keeping the names.
 3. **Merge the pull request.**
 4. **On the server,** run `bash deploy/update_server.sh` and restart the app. If
    there is a released snapshot for the new articles, the script loads it.
@@ -243,8 +244,10 @@ model and reranker locally, plus network access to an LLM. With the default
 local model to move. If you use `llm.provider: ollama` instead, run Ollama on
 the remote instance and set `llm.ollama_url` accordingly.
 
-Within this repository, a zipped snapshot sits in Releases (as long as it is
-under the 2G limit imposed by GitHub).
+Within this repository, a zipped snapshot sits in Releases. GitHub takes files
+under 2 GB only, so a bigger snapshot is released in parts, named `….1of2`,
+`….2of2` and so on. The update scripts join them; to do it by hand, use `cat` with
+the parts in order.
 
 ## Troubleshooting
 
